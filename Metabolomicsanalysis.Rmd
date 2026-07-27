@@ -1,0 +1,1239 @@
+---
+title: "Metabolomic analysis"
+author: "Sowjanya Batchu"
+date: "2026-07-21"
+output:
+  word_document:
+    toc: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  eval = FALSE,
+  results = "hide",
+  message = FALSE,
+  warning = FALSE)
+```
+
+# step1: Loading the final data and metabolomics data
+# step2: Creating function for the running linear regression for each drug and metabolites adjusted for the age,sex and bmi.
+# step3: Formatting the metabolites names.
+# step4:Extracting drugs having atleast one significant metabolites( useful for heat map)
+
+#step5: Saving the results in excel and creating table for manuscript for both tables and manscript.
+
+ment. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+# Drug_matrix: drugs+age+ sex+bmi+metabolites
+
+
+```{r}
+library(dplyr)
+library(broom)
+library(dplyr)
+library(purrr)
+library(janitor)
+library(circlize)
+library(ComplexHeatmap)
+```
+
+```{r}
+source("C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/functions/custom functions.R")
+```
+
+
+```{r}
+load("C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/final_data.Rdata")
+```
+
+C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drug_adj_keep.Rdata
+```{r}
+# Removing the unclustered individuals:
+final_data_clustered <- final_data[!final_data$cluster == "unclustered",]
+```
+
+```{r}
+library(readr)
+Scaled_log_Trans_Metabolomics <- read_csv("C:/Users/LakshmiBatchu/Desktop/Backupdata/MetabolomicsData/MetabolomicsData/Scaled.log.Trans.Metabolomics.csv")
+View(Scaled_log_Trans_Metabolomics)
+```
+
+
+# Merging the dataset with metabolomic data set:metabolites ~ drug/polypharmacy+age+sex+bmi+metabolites
+```{r}
+
+final_data_met <- final_data_clustered %>%
+  inner_join(Scaled_log_Trans_Metabolomics, by = "u3n_metabBiocrP500_ff4")
+```
+
+
+```{r}
+save(final_data_met,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/final_data_met.Rdata")
+```
+
+
+
+
+# Running models for archetypes and metabolites:(metabolite ~ archetype+age+sex+bmi)
+
+
+# Regression analysis with alpha matrix:
+# alpha_results_all : results for metabolic association for alpha values
+# Alpha_keep : results of alpha of having atleast one significant metabolites.
+```{r}
+alpha_matrix <- final_data_met[,c(115,116,117,118,121,127,130,149:536)]
+
+covariates <- c("u3csex", "u3talteru", "u3tbmi")
+alpha_list <- c(
+  "arb_dominant_cardiometabolic",
+  "ace_dominant_cardiovascular",
+  "painkiller",
+  "thyroid"
+)
+alpha_results_all <- map_dfr(alpha_list, function(d) {
+  run_alpha_models(alpha_matrix, d, covariates, alpha_cols = alpha_list)
+})
+```
+
+```{r}
+alpha_results_all$Metabolite <- format_all_metabolite_labels(alpha_results_all$Metabolite)
+```
+
+# Creating the excel file for metabolite and alpha:
+# alpha_keep keep the alpha having atleast one significant metabolites.
+```{r}
+library(openxlsx)
+write.xlsx(alpha_results_all,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Results/alpha_results_all.xlsx")
+```
+
+# Drug_matrix: drugs+age+ sex+bmi+metabolites
+```{r}
+
+
+
+final_data_met <- final_data_met %>%
+  rename_with(~ gsub("\u00b5", "u", .x)) %>%
+  clean_names()
+
+
+
+
+
+final_data_met <- final_data_met %>%
+  clean_names()
+
+covariates <- c("u3csex", "u3talteru", "u3tbmi")
+
+drug_vars <- c(
+  "taking_statins",
+  "taking_fibrates",
+  "regular_use_of_ass100or_ass300",
+  "strong_painkillers_opioids",
+  "regular_use_of_paracetamol",
+  "regular_use_of_ibuprofen_or_dexibuprofen",
+  "u3tmppi",
+  "taking_clopidogrel",
+  "taking_beta_blockers",
+  "taking_ace_inhibitors",
+  "angiotensin_antagonists",
+  "taking_calcium_antagonists",
+  "taking_diuretics",
+  "taking_anticoagulants",
+  "intake_of_thyroid_preparations",
+  "hyperuricemia_medication",
+  "medications_for_neurological_disorders",
+  "taking5or_more_drugs_prescribed_by_drugs"
+)
+
+metabolite_vars <- colnames(final_data_met)[149:536]
+
+
+drug_matrix1 <- final_data_met %>%
+  select(all_of(c(drug_vars, covariates, metabolite_vars)))
+
+# Running regression analysis on the drug and metabolites (BASIC MODEL)
+
+drug_results1 <- map_dfr(drug_vars, function(d) {
+  run_drug_models_unadj(drug_matrix1, d, covariates, drug_cols = drug_vars)
+})
+
+```
+
+```{r}
+# Drug results1 comprises the all  results of the unadjusted analysis and the polypharamcy drugs.
+# Drug results keep1 have the drugs having atleast one significant.
+
+
+drug_results1$Metabolite <- format_all_metabolite_labels(drug_results1$Metabolite)
+
+# keeping drugs having at least one significant metabolite in the drug column for heatmap 
+
+
+# 1) Find drugs that have at least one significant metabolite
+drugs_keep1 <- drug_results1 %>%
+  group_by(Drug) %>%
+  summarise(has_sig = any(p_adj < 0.05, na.rm = TRUE), .groups = "drop") %>%
+  filter(has_sig) %>%
+  pull(Drug)
+
+# 2) Filter results to keep only those drugs
+drug_results_keep1 <- drug_results1 %>%
+  filter(Drug %in% drugs_keep1)
+
+# (Optional) See which drugs were removed
+drugs_removed1 <- setdiff(unique(drug_results1$Drug), drugs_keep1)
+drugs_removed1
+drug_results_keep1 <- drug_results_keep1 %>%
+  mutate(
+     `Estimate (β)` = round(as.numeric(estimate, 3)),
+    `p_adj`  = signif(p_adj, 3)
+  )
+
+ p_adj_display = case_when(
+      is.na(p_adj) ~ NA_character_,
+      p_adj < 0.001 ~ "<0.001",
+      TRUE ~ formatC(as.numeric(p_adj), format = "f", digits = 3)
+    )
+
+drug_results_keep1 <- drug_results_keep1 %>%
+  mutate(
+     `Estimate (β)` = round(as.numeric(estimate, 3)),
+    `p_adj`  = signif(p_adj, 3)
+  )
+
+ p_adj_display = case_when(
+      is.na(p_adj) ~ NA_character_,
+      p_adj < 0.001 ~ "<0.001",
+      TRUE ~ formatC(as.numeric(p_adj), format = "f", digits = 3)
+    )
+ 
+save(drug_results_keep1, file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drug_results_keep1.Rdata") 
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Extracting the top significant metabolites for each drugs( removing polypharmacy) used for creating table for manuscript:
+
+
+```{r}
+drug_met <- drug_results1[!drug_results1$term == "taking5or_more_drugs_prescribed_by_drugs", ]
+```
+
+
+
+
+
+```{r}
+library(openxlsx)
+write.xlsx(drug_met,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Results/drug_met.xlsx")
+```
+
+
+
+# Extracting the metabolites for polypharmacy:
+
+```{r}
+drug_poly <- drug_results1[drug_results1$term == "taking5or_more_drugs_prescribed_by_drugs", ]
+```
+
+```{r}
+drug_results1 <- drug_results1 %>%
+  mutate(
+    `Estimate (β)` = round(as.numeric(estimate), 3),
+
+    # make p_adj pretty:
+    p_adj_display = case_when(
+      is.na(p_adj) ~ NA_character_,
+      p_adj < 0.001 ~ "<0.001",
+      TRUE ~ formatC(as.numeric(p_adj), format = "f", digits = 3)
+    )
+  )
+  
+```
+
+```{r}
+library(openxlsx)
+write.xlsx(drug_poly,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Results/drug_poly.xlsx")
+```
+
+
+
+# Running regression model for drug and metabolites (Advanced model)
+
+```{r}
+
+covariates <- c("u3csex", "u3talteru", "u3tbmi")
+
+drug_vars <- c(
+  "taking_statins",
+  "regular_use_of_ass100or_ass300",
+  "u3tmppi",
+  "taking_beta_blockers",
+  "taking_ace_inhibitors",
+  "angiotensin_antagonists",
+  "taking_calcium_antagonists",
+  "taking_diuretics",
+  "taking_anticoagulants",
+  "intake_of_thyroid_preparations",
+  "hyperuricemia_medication",
+  "medications_for_neurological_disorders"
+)
+
+metabolite_vars <- colnames(final_data_met)[149:536]
+
+drug_matrix_drug <- final_data_met %>%
+  select(all_of(c(drug_vars, covariates, metabolite_vars)))
+
+library(dplyr)
+
+drug_matrix_drug <- drug_matrix_drug %>%
+  rename(
+    statin_adj = taking_statins,
+    ass_adj = regular_use_of_ass100or_ass300,
+    ppi_adj = u3tmppi,
+    betablocker_adj = taking_beta_blockers,
+    ace_adj = taking_ace_inhibitors,
+    arb_adj = angiotensin_antagonists,
+    calcium_antagonist_adj = taking_calcium_antagonists,
+    diuretics_adj = taking_diuretics,
+    anticoagulants_adj = taking_anticoagulants,
+    thyroid_adj = intake_of_thyroid_preparations,
+    hyperuricemia_adj = hyperuricemia_medication,
+    neuro_drugs_adj = medications_for_neurological_disorders
+  )
+
+
+drug_vars_adj <- c(
+  "statin_adj",
+  "ass_adj",
+  "ppi_adj",
+  "betablocker_adj",
+  "ace_adj",
+  "arb_adj",
+  "calcium_antagonist_adj",
+  "diuretics_adj",
+  "anticoagulants_adj",
+  "thyroid_adj",
+  "hyperuricemia_adj",
+  "neuro_drugs_adj"
+)
+
+
+
+drug_results_drug <- run_drug_models(
+  data = drug_matrix_drug,
+  covariates = covariates,
+  drug_cols = drug_vars_adj
+)
+```
+
+
+```{r}
+drug_results_drug$Metabolite <- format_all_metabolite_labels(drug_results_drug$Metabolite)
+```
+
+
+
+```{r}
+library(openxlsx)
+write.xlsx(drug_results_drug,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Result/drug_results_drug.xlsx")
+```
+
+
+
+# Keeping metabolite significant in atleast one drug(useful for plotting heatmap)
+
+
+```{r}
+# Drug results1 comprises the all  results of the unadjusted analysis and the polypharamcy drugs.
+# Drug results keep1 have the drugs having atleast one significant.
+
+
+drug_results1$Metabolite <- format_all_metabolite_labels(drug_results1$Metabolite)
+
+# keeping drugs having at least one significant metabolite in the drug column for heatmap 
+
+
+# 1) Find drugs that have at least one significant metabolite
+drugs_keep1 <- drug_results1 %>%
+  group_by(Drug) %>%
+  summarise(has_sig = any(p_adj < 0.05, na.rm = TRUE), .groups = "drop") %>%
+  filter(has_sig) %>%
+  pull(Drug)
+
+# 2) Filter results to keep only those drugs
+drug_results_keep1 <- drug_results1 %>%
+  filter(Drug %in% drugs_keep1)
+
+# (Optional) See which drugs were removed
+drugs_removed1 <- setdiff(unique(drug_results1$Drug), drugs_keep1)
+drugs_removed1
+drug_results_keep1 <- drug_results_keep1 %>%
+  mutate(
+     `Estimate (β)` = round(as.numeric(estimate, 3)),
+    `p_adj`  = signif(p_adj, 3)
+  )
+
+ p_adj_display = case_when(
+      is.na(p_adj) ~ NA_character_,
+      p_adj < 0.001 ~ "<0.001",
+      TRUE ~ formatC(as.numeric(p_adj), format = "f", digits = 3)
+    )
+
+drug_results_keep1 <- drug_results_keep1 %>%
+  mutate(
+     `Estimate (β)` = round(as.numeric(estimate, 3)),
+    `p_adj`  = signif(p_adj, 3)
+  )
+
+ p_adj_display = case_when(
+      is.na(p_adj) ~ NA_character_,
+      p_adj < 0.001 ~ "<0.001",
+      TRUE ~ formatC(as.numeric(p_adj), format = "f", digits = 3)
+    )
+ 
+save(drug_results_keep1, file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drug_results_keep1.Rdata") 
+```
+# Archetypoidal analysis:(Keeping the alphas having atleast one significant metabolites)
+```{r}
+
+# keeping the alphas having metabolites atleast one significant metabolites:
+library(dplyr)
+
+# 1) Find alpha that have at least one significant metabolite
+alpha_keep <- alpha_results_all %>%
+  group_by(Alpha) %>%
+  summarise(has_sig = any(p_adj < 0.05, na.rm = TRUE), .groups = "drop") %>%
+  filter(has_sig) %>%
+  pull(Alpha)
+
+# 2) Filter results to keep only those alpha
+alpha_results_keep <- alpha_results_all %>%
+  filter(Alpha %in% alpha_keep)
+
+# (Optional) See which drugs were removed
+alpha_removed <- setdiff(unique(alpha_results_all$Alpha), alpha_keep)
+alpha_removed
+save(alpha_results_keep, file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/alpha_results_keep.Rdata")
+
+```
+
+# keeping the drug having one atleast significant metabolites in the adjusted analysis:
+
+```{r keep adjusted drug havingatleastonesignificantvaluesUsingforheatmap}
+library(dplyr)
+
+# 1) Find drugs that have at least one significant metabolite
+drug_adj_keep <- drug_results_drug_adj %>%
+  group_by(term) %>%
+  summarise(has_sig = any(p_adj < 0.05, na.rm = TRUE), .groups = "drop") %>%
+  filter(has_sig) %>%
+  pull(term)
+
+# 2) Filter results to keep only those drugs
+drug_adj_results_keep <- drug_results_drug_adj %>%
+  filter(term %in% drug_adj_keep)
+
+# (Optional) See which drugs were removed
+drug_adj_removed <- setdiff(unique(drug_results_drug_adj$term), drug_adj_keep)
+drug_adj_removed
+
+```
+
+
+```{r}
+save(drug_adj_results_keep, file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drug_adj_results_keep.Rdata")
+```
+
+```{r}
+save(drug_adj_keep, file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drug_adj_keep.Rdata")
+
+```
+
+
+
+```{r}
+library(dplyr)
+
+drug_results_keep1 <- drug_results_keep1 %>%
+  mutate(Drug = recode(Drug,
+    "taking_statins" = "Statins",
+    "taking_fibrates" = "Fibrates",
+    "regular_use_of_ass100or_ass300" = "Aspirin",
+    "taking_beta_blockers" = "Betablockers",
+    "taking_diuretics" = "Diuretics",
+    "taking_anticoagulants" = "Anticoagulants",
+    "hyperuricemia_medication" = "Hyperuricemia Medication",
+    "taking5or_more_drugs_prescribed_by_drugs" = "Polypharmacy (≥5 drugs)"
+  ))
+```
+
+
+```{r}
+
+drug_unadj <- drug_results_keep1 %>%
+  select(
+    Metabolite,
+    Exposure = Drug,
+    estimate,
+    p_adj
+  )
+
+alpha <- alpha_results_keep %>%
+  select(
+    Metabolite,
+    Exposure = Alpha,
+    estimate,
+    p_adj
+  )
+
+
+
+combined <- bind_rows(drug_unadj, alpha)
+
+```
+
+
+
+
+```{r}
+save(combined, file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/combined.Rdata")
+```
+
+
+
+**Supplementary figure 2: Combined heatmap **
+
+
+```{r}
+library(dplyr)
+
+combined <- combined %>%
+  mutate(Exposure = recode(Exposure,
+    "taking_statins" = "Statins",
+    "taking_fibrates" = "Fibrates",
+    "regular_use_of_ass100or_ass300" = "Aspirin",
+    "taking_beta_blockers" = "Betablockers",
+    "taking_diuretics" = "Diuretics",
+    "taking_anticoagulants" = "Anticoagulants",
+    "hyperuricemia_medication" = "Hyperuricemia Medication",
+    "taking5or_more_drugs_prescribed_by_drugs" = "Polypharmacy (≥5 drugs)",
+    "ace_dominant_cardiovascular"= "ace cluster",
+    "arb_dominant_cardiometabolic" = "arb cluster"
+  ))
+```
+
+
+```{r}
+library(tidyverse)
+# -----------------------------
+# 1) Clean metabolite names + add stars
+# -----------------------------
+ combined1 <- combined %>%
+   mutate(
+     Metabolite = str_squish(str_trim(Metabolite)),
+     Star = case_when(
+       p_adj < 0.001 ~ "***",
+      p_adj < 0.01  ~ "**",
+      p_adj < 0.05  ~ "*",
+      TRUE          ~ ""
+    )
+   )
+ 
+ # -----------------------------
+ # 2) Keep metabolites significant in at least one exposure
+ # -----------------------------
+ mets_keep <- combined1 %>%
+   group_by(Metabolite) %>%
+  summarise(any_sig = any(p_adj < 0.05, na.rm = TRUE), .groups = "drop") %>%
+   filter(any_sig) %>%
+   pull(Metabolite)
+ 
+ combined_keep <-  combined %>%
+  filter(Metabolite %in% mets_keep)
+
+ # -----------------------------
+# 3) Collapse duplicates (Metabolite, Exposure)
+ #    (prevents list-cols and pivot issues)
+# -----------------------------
+combined_keep <- combined_keep %>%
+  group_by(Metabolite, Exposure) %>%
+  summarise(
+     estimate = mean(estimate, na.rm = TRUE),
+    p_adj = suppressWarnings(min(p_adj, na.rm = TRUE)),
+    Star = case_when(
+     suppressWarnings(min(p_adj, na.rm = TRUE)) < 0.001 ~ "***",
+      suppressWarnings(min(p_adj, na.rm = TRUE)) < 0.01  ~ "**",
+      suppressWarnings(min(p_adj, na.rm = TRUE)) < 0.05  ~ "*",
+       TRUE ~ ""
+     ),
+    .groups = "drop"
+   )
+ 
+ # -----------------------------
+ # 4) Pivot wide
+ # -----------------------------
+ est_wide_unadj <- combined_keep %>%
+  select(Metabolite, Exposure, estimate) %>%
+   pivot_wider(
+    names_from = Exposure,
+    values_from = estimate,
+     values_fill = 0
+  )
+
+ star_wide_unadj <- combined_keep %>%
+   select(Metabolite, Exposure, Star) %>%
+   pivot_wider(
+    names_from = Exposure,
+   values_from = Star,
+    values_fill = ""
+ )
+ 
+ p_wide_unadj <- combined_keep %>%
+  select(Metabolite, Exposure,p_adj) %>%
+   pivot_wider(
+     names_from = Exposure,
+     values_from = p_adj,
+    values_fill = 0
+  )
+
+ # -----------------------------
+ # 5) Make metabolite rownames unique FOR plotting
+ #    (fixes "duplicate rownames" error)
+# -----------------------------
+ est_wide_unadj <- est_wide_unadj %>%
+  mutate(Metabolite_plot = make.unique(Metabolite)) %>%
+  select(-Metabolite)
+
+star_wide_unadj <- star_wide_unadj %>%
+   mutate(Metabolite_plot = make.unique(Metabolite)) %>%
+   select(-Metabolite)
+
+ p_wide_unadj <- p_wide_unadj %>%
+   mutate(Metabolite_plot = make.unique(Metabolite)) %>%
+  select(-Metabolite)
+ 
+ num_mat_unadj <- est_wide_unadj %>%
+   column_to_rownames("Metabolite_plot") %>%
+  as.matrix()
+ 
+ star_mat_unadj <- star_wide_unadj %>%
+   column_to_rownames("Metabolite_plot") %>%
+   as.matrix()
+
+p_mat_unadj <- p_wide_unadj %>%
+  column_to_rownames("Metabolite_plot") %>%
+  as.matrix()
+
+ # Align just in case
+star_mat_unadj <- star_mat_unadj[rownames(num_mat_unadj), colnames(num_mat_unadj ), drop = FALSE]
+p_mat_unadj <- p_mat_unadj[rownames(num_mat_unadj),colnames(num_mat_unadj), drop = FALSE]
+```
+
+
+```{r}
+load("C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/conference/drug_adj_results_keep.RData")
+drug_adj <- drug_adj_results_keep %>%
+  select(
+    Metabolite,
+    Exposure = term,
+     estimate,
+   p_adj
+  )
+ 
+ 
+ # -----------------------------
+ # 1) Clean metabolite names + add stars
+ # -----------------------------
+ drug_adj1 <- drug_adj %>%
+   mutate(Metabolite = str_squish(str_trim(Metabolite)))
+    
+ 
+ # -----------------------------
+ # 2) Keep metabolites significant in at least one exposure
+ # -----------------------------
+ mets_keep_adj <-  drug_adj1 %>%
+   group_by(Metabolite) %>%
+   summarise(any_sig = any(p_adj < 0.05, na.rm = TRUE), .groups = "drop") %>%
+  filter(any_sig) %>%
+  pull(Metabolite)
+ 
+drug_adj_keep <- drug_adj1 %>%
+  filter(Metabolite %in% mets_keep_adj)
+  # -----------------------------
+# 3) Collapse duplicates (Metabolite, Exposure)
+#    (prevents list-cols and pivot issues)
+ # -----------------------------
+drug_adj_keep <- drug_adj_keep %>%
+   group_by(Metabolite, Exposure) %>%
+  summarise(
+    estimate = mean(estimate, na.rm = TRUE),
+    p_adj = suppressWarnings(min(p_adj, na.rm = TRUE)),
+    Star = case_when(suppressWarnings(min(p_adj, na.rm = TRUE)) < 0.001 ~ "***",
+     suppressWarnings(min(p_adj, na.rm = TRUE)) < 0.01  ~ "**",
+      suppressWarnings(min(p_adj, na.rm = TRUE)) < 0.05  ~ "*",
+       TRUE ~ ""
+     ),
+    .groups = "drop"
+   )
+ 
+ # -----------------------------
+ # 4) Pivot wide
+# -----------------------------
+est_wide_adj <- drug_adj_keep %>%
+  select(Metabolite, Exposure, estimate) %>%
+  pivot_wider(
+    names_from = Exposure,
+    values_from = estimate,
+    values_fill = 0
+  )
+ 
+ star_wide_adj <- drug_adj_keep %>%
+   select(Metabolite, Exposure, Star) %>%
+   pivot_wider(
+    names_from = Exposure,
+    values_from = Star,
+    values_fill = ""
+   )
+
+
+p_wide_adj <- drug_adj_keep %>%
+  select(Metabolite, Exposure, p_adj) %>%
+  pivot_wider(
+    names_from = Exposure,
+   values_from = p_adj,
+    values_fill = 0
+   )
+ 
+ # -----------------------------
+ # 5) Make metabolite row names unique FOR plotting
+ #    (fixes "duplicate row names" error)
+ # -----------------------------
+ est_wide_adj <- est_wide_adj %>%
+ mutate(Metabolite_plot = make.unique(Metabolite)) %>%
+   select(-Metabolite)
+
+ star_wide_adj <- star_wide_adj %>%
+   mutate(Metabolite_plot = make.unique(Metabolite)) %>%
+   select(-Metabolite)
+ p_wide_adj <- p_wide_adj %>%
+   mutate(Metabolite_plot = make.unique(Metabolite)) %>%
+  select(-Metabolite)
+ 
+ num_mat_adj <- est_wide_adj %>%
+   column_to_rownames("Metabolite_plot") %>%
+   as.matrix()
+ star_mat_adj <- star_wide_adj %>%
+  column_to_rownames("Metabolite_plot") %>%
+   as.matrix()
+ 
+ p_mat_adj <- p_wide_adj %>%
+  column_to_rownames("Metabolite_plot") %>%
+  as.matrix()
+  
+ 
+ # Align just in case
+ star_mat_adj <- star_mat_adj[rownames(num_mat_adj), colnames(num_mat_adj), drop = FALSE]
+ p_mat_adj <- p_mat_adj[rownames(num_mat_adj), colnames(num_mat_adj), drop = FALSE]
+ # Step1:renaming the drugs names so that the names of the drugs are similar in both matrix( useful for overlaying on the plot):
+ # Renaming the column names of the num matrix and estimate matrix to match with the unadjusted analysis:
+ num_mat_adj1 <- num_mat_adj %>%
+   as.data.frame() %>%
+   rename(
+    Statins = statin_adj,
+    Aspirin = aspirin_adj,
+    Betablockers = betablocker_adj,
+    "Hyperuricemia Medication" =hyperuricemia_adj,
+     Thyroid = thyroid_adj,
+    Anticoagulants = anticoagulants_adj
+  ) %>%
+   as.matrix()
+
+
+ p_mat_adj1 <- p_mat_adj %>%
+   as.data.frame() %>%
+   rename(
+    Statins = statin_adj,
+     Aspirin = aspirin_adj,
+    Betablockers = betablocker_adj,
+    "Hyperuricemia Medication" =hyperuricemia_adj,
+    Thyroid = thyroid_adj,
+    Anticoagulants = anticoagulants_adj
+   ) %>%
+   as.matrix()
+```
+
+
+```{r}
+
+ all_metabolites <- union(rownames(num_mat_unadj), rownames(num_mat_adj1))
+ all_exposures   <- union(colnames(num_mat_unadj), colnames(num_mat_adj1))
+ align_matrix <- function(mat, all_rows, all_cols) {
+   
+   out <- matrix(
+     NA_real_,
+     nrow = length(all_rows),
+     ncol = length(all_cols),
+     dimnames = list(all_rows, all_cols)
+   )
+   
+   common_rows <- intersect(rownames(mat), all_rows)
+   common_cols <- intersect(colnames(mat), all_cols)
+   
+   out[common_rows, common_cols] <- mat[common_rows, common_cols, drop = FALSE]
+   
+   out
+ }
+
+num_mat_unadj2 <- align_matrix(num_mat_unadj, all_metabolites, all_exposures)
+num_mat_adj2   <- align_matrix(num_mat_adj1,   all_metabolites, all_exposures)
+
+ p_mat_unadj2   <- align_matrix(p_mat_unadj,    all_metabolites, all_exposures)
+ p_mat_adj2     <- align_matrix(p_mat_adj1,     all_metabolites, all_exposures)
+
+ # =========================================================
+ # 2. BUILD COMBINED ESTIMATE MATRIX
+#    use unadjusted as base, fill missing with adjusted
+ # =========================================================
+ 
+ num_mat_combined <- num_mat_unadj2
+ num_mat_combined[is.na(num_mat_combined)] <- num_mat_adj2[is.na(num_mat_combined)]
+ 
+ # =========================================================
+ # 3. CREATE SIGNIFICANCE MATRICES
+ # =========================================================
+ 
+sig_unadj <- !is.na(p_mat_unadj2) & p_mat_unadj2 < 0.05
+ sig_adj   <- !is.na(p_mat_adj2)   & p_mat_adj2   < 0.05
+ 
+ # =========================================================
+ # 4. SYMBOL MATRIX
+ # =========================================================
+
+ symbol_mat <- matrix(
+   NA_character_,
+   nrow = nrow(num_mat_combined),
+  ncol = ncol(num_mat_combined),
+   dimnames = dimnames(num_mat_combined)
+ )
+ 
+ symbol_mat[sig_unadj & !sig_adj] <- "star"
+ symbol_mat[!sig_unadj & sig_adj] <- "circle"
+ symbol_mat[sig_unadj & sig_adj]  <- "both"
+ 
+ # =========================================================
+ # 5. KEEP ONLY ROWS WITH AT LEAST ONE SIGNIFICANT CELL
+ # =========================================================
+ 
+ keep_rows_sig <- rowSums(sig_unadj | sig_adj, na.rm = TRUE) > 0
+keep_cols_nonempty <- colSums(!is.na(num_mat_combined)) > 0
+ 
+ num_mat_combined <- num_mat_combined[keep_rows_sig, keep_cols_nonempty, drop = FALSE]
+ symbol_mat       <- symbol_mat[keep_rows_sig, keep_cols_nonempty, drop = FALSE]
+ sig_unadj        <- sig_unadj[keep_rows_sig, keep_cols_nonempty, drop = FALSE]
+ sig_adj          <- sig_adj[keep_rows_sig, keep_cols_nonempty, drop = FALSE]
+ 
+ # =========================================================
+ # 6. OPTIONAL COLUMN ORDER
+ # =========================================================
+ 
+ ordered_cols <- c(
+   "ace cluster",
+   "arb cluster",
+   "Statins",
+   "Fibrates",
+   "Betablockers",
+  "Diuretics",
+   "Anticoagulants",
+   "Aspirin",
+   "Hyperuricemia Medication",
+   "Thyroid",
+   "Polypharmacy (≥5 drugs)"
+ )
+ 
+ ordered_cols <- ordered_cols[ordered_cols %in% colnames(num_mat_combined)]
+
+num_mat_combined <- num_mat_combined[, ordered_cols, drop = FALSE]
+ symbol_mat       <- symbol_mat[, ordered_cols, drop = FALSE]
+ sig_unadj        <- sig_unadj[, ordered_cols, drop = FALSE]
+ sig_adj          <- sig_adj[, ordered_cols, drop = FALSE]
+ 
+ # =========================================================
+# 7. CELL SYMBOL FUNCTION
+ # =========================================================
+ 
+cell_symbol_fun <- function(j, i, x, y, width, height, fill) {
+   
+  s <- symbol_mat[i, j]
+   
+   if (is.na(s)) return(NULL)
+  
+   if (s == "star") {
+    grid.text(
+       "*", x = x, y = y,
+       gp = gpar(fontsize = 7, fontface = "bold")
+     )
+   }
+   
+  if (s == "circle") {
+     grid.circle(
+       x = x, y = y,
+       r = unit(0.5, "mm"),
+       gp = gpar(fill = "black", col = "black")
+     )
+   }
+   
+   if (s == "both") {
+     grid.text(
+       "*", x = x, y = y,
+      gp = gpar(fontsize = 7, fontface = "bold")
+    )
+    grid.circle(
+       x = x, y = y,
+      r = unit(1.1, "mm"),
+      gp = gpar(fill = NA, col = "black", lwd = 0.8)
+    )
+   }
+ }
+ 
+# =========================================================
+ # 8. COLOR SCALE
+ # =========================================================
+
+ max_abs <- max(abs(num_mat_combined), na.rm = TRUE)
+ 
+col_fun <- colorRamp2(
+ c(-max_abs, 0, max_abs),
+ c("#0047FF", "white", "#FF2D2D")
+)
+ 
+ # =========================================================
+ # 9. OPTIONAL ROW DISTANCE
+#    If row_dist does not exist, use default clustering
+ # =========================================================
+ 
+ use_custom_row_dist <- exists("row_dist")
+ 
+ # =========================================================
+ # 10. DRAW HEATMAP
+ # =========================================================
+ 
+ ht <- Heatmap(
+   num_mat_combined,
+   name = "Estimate",
+   col = col_fun,
+   na_col = "#F2F2F2",
+   cluster_rows = TRUE,
+   clustering_distance_rows = if (use_custom_row_dist) row_dist else "euclidean",
+   cluster_columns = FALSE,
+   show_row_names = FALSE,
+   show_column_names = TRUE,
+   column_names_rot = 45,
+   column_names_gp = gpar(fontsize = 9),
+   rect_gp = gpar(col = "white", lwd = 0.4),
+   cell_fun = cell_symbol_fun,
+   heatmap_legend_param = list(
+     title_gp = gpar(fontsize = 10, fontface = "bold"),
+     labels_gp = gpar(fontsize = 8)
+   )
+ )
+ht
+```
+
+```{r}
+# Adding metabolite class to the heat map:
+library(readxl)
+
+met_class <- read_excel("C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/MetabolitesRenaming.xlsx")
+met_class <- met_class[,c(1:2)]
+
+```
+
+```{r}
+
+met_class2 <- met_class %>%
+  rename(Metabolite = 1, MetaboliteClass = 2) %>%
+  mutate(
+    Metabolite = str_squish(str_trim(Metabolite)),
+    met_key = clean_metabolite_key(Metabolite)
+  ) %>%
+  distinct(met_key, Metabolite, MetaboliteClass)
+
+row_df <- data.frame(
+  row_id = rownames(num_mat_combined),
+  met_key = clean_metabolite_key(rownames(num_mat_combined))
+)
+
+row_df2 <- row_df %>%
+  left_join(met_class2, by = "met_key")
+
+new_names <- row_df2$Metabolite
+new_names[is.na(new_names)] <- row_df2$row_id[is.na(new_names)]
+
+rownames(num_mat_combined) <- new_names
+rownames(symbol_mat)       <- new_names
+rownames(sig_unadj)        <- new_names
+rownames(sig_adj)          <- new_names
+
+met2class <- row_df2 %>%
+  mutate(Metabolite = new_names) %>%
+  select(Metabolite, MetaboliteClass) %>%
+  distinct()
+
+met2class <- met2class[match(rownames(num_mat_combined), met2class$Metabolite), ]
+
+row_class <- met2class$MetaboliteClass
+row_class[is.na(row_class)] <- "Unknown"
+names(row_class) <- rownames(num_mat_combined)
+
+class_levels <- sort(unique(row_class))
+row_class <- factor(row_class, levels = class_levels)
+
+class_cols <- setNames(rainbow(length(class_levels)), class_levels)
+
+# =========================================================
+# 14) HIDE CLASS LEGEND BUT KEEP ROW SPLIT
+# =========================================================
+row_anno <- rowAnnotation(
+  Class = row_class,
+  col = list(Class = class_cols),
+  show_annotation_name = FALSE,
+  show_legend = FALSE
+)
+
+# =========================================================
+# 15) SHOW FEWER ROW LABELS
+#     IMPORTANT: keep all rows, only reduce label text
+# =========================================================
+row_labels_custom <- rownames(num_mat_combined)
+
+
+
+# =========================================================
+# 16) DISTANCE + COLOUR SCALE
+# =========================================================
+row_dist <- function(mat) {
+  cmat <- cor(t(mat), use = "pairwise.complete.obs")
+  cmat[!is.finite(cmat)] <- 0
+  as.dist(1 - cmat)
+}
+
+max_abs <- max(abs(num_mat_combined), na.rm = TRUE)
+
+col_fun <- colorRamp2(
+ c(-max_abs, 0, max_abs),
+ c("#0047FF", "white", "#FF2D2D")
+)
+# =========================================================
+# 17) CELL SYMBOL FUNCTION
+# =========================================================
+cell_symbol_fun <- function(j, i, x, y, width, height, fill) {
+  
+  s <- symbol_mat[i, j]
+  
+  if (is.na(s)) return(NULL)
+  
+  if (s == "star") {
+    grid.text(
+      "*",
+      x = x, y = y,
+      gp = gpar(fontsize = 7, fontface = "bold")
+    )
+  }
+  
+  if (s == "circle") {
+    grid.circle(
+      x = x, y = y,
+      r = unit(0.7, "mm"),
+      gp = gpar(fill = "black", col = "black")
+    )
+  }
+  
+  if (s == "both") {
+    grid.text(
+      "*",
+      x = x, y = y,
+      gp = gpar(fontsize = 7, fontface = "bold")
+    )
+    grid.circle(
+      x = x, y = y,
+      r = unit(1.1, "mm"),
+      gp = gpar(fill = NA, col = "black", lwd = 0.8)
+    )
+  }
+}
+
+# =========================================================
+# 18) DRAW HEATMAP
+# =========================================================
+ht_combined <- Heatmap(
+  num_mat_combined,
+  name = "Estimate",
+  col = col_fun,
+  na_col = "#F2F2F2",
+  row_title = NULL,
+  left_annotation = row_anno,
+
+  row_split = row_class,
+  cluster_row_slices = TRUE,
+  clustering_distance_rows = row_dist,
+  cluster_rows = TRUE,
+
+  cluster_columns = TRUE,
+
+  show_row_names = TRUE,
+  row_labels = row_labels_custom,
+  row_names_gp = gpar(fontsize = 9),
+  show_column_names = TRUE,
+  column_names_gp = gpar(fontsize = 10),
+  column_names_rot = 45,
+
+  rect_gp = gpar(col = "white", lwd = 0.4),
+  cell_fun = cell_symbol_fun,
+
+  heatmap_legend_param = list(
+    title_gp = gpar(fontsize = 10),
+    labels_gp = gpar(fontsize = 8)
+  )
+)
+
+draw(ht_combined)
+
+
+
+
+
+# =========================================================
+# 19) EXPORT AS A TALLER FIGURE
+# =========================================================
+png(
+  "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/conference/combined_heatmap_readable.png",
+  width = 8,
+  height = 16,
+  res = 900
+)
+draw(ht_combined)
+dev.off()
+
+```
+
+
+**Figure 5:Combined heatmap(shrinked)**
+```{r}
+set.seed(123)
+
+sel_n <- c(
+  sample(which(!is.na(num_mat_combined[, "Thyroid"])), 30),
+  sample(which(is.na(num_mat_combined[, "Thyroid"])), 30)
+)
+
+extra_metabs <- which(rownames(num_mat_combined) %in% c("DHEAS", "Xanthine"))
+
+names(extra_metabs) = rownames(num_mat_combined)[extra_metabs]
+
+# Combine and remove duplicates if one was already sampled
+sel <- unique(c(sel_n, extra_metabs))
+
+nd2 <- num_mat_combined[sel, ]
+
+row_class2 <- row_class[sel]
+row_labels_custom2 <- row_labels_custom[sel]
+symbol_mat2 <- symbol_mat[sel, ]
+
+cell_symbol_fun <- function(j, i, x, y, width, height, fill) {
+  s <- symbol_mat2[i, j]
+
+  if (is.na(s)) return(NULL)
+
+  if (s == "star") {
+    grid.text("*", x = x, y = y,
+              gp = gpar(fontsize = 7, fontface = "bold"))
+  }
+
+  if (s == "circle") {
+    grid.circle(x = x, y = y, r = unit(0.7, "mm"),
+                gp = gpar(fill = "black", col = "black"))
+  }
+
+  if (s == "both") {
+    grid.text("*", x = x, y = y,
+              gp = gpar(fontsize = 7, fontface = "bold"))
+    grid.circle(x = x, y = y, r = unit(1.1, "mm"),
+                gp = gpar(fill = NA, col = "black", lwd = 0.8))
+  }
+}
+```
+
+
+```{r}
+ht_combined <- Heatmap(
+  nd2,
+  name = "Estimate",
+  col = col_fun,
+  na_col = "#F2F2F2",
+
+  row_title = NULL,
+
+  left_annotation = row_anno[sel, ],   # important if row_anno has full rows
+  row_split = row_class2,
+
+  cluster_row_slices = TRUE,
+  clustering_distance_rows = row_dist,
+  cluster_rows = TRUE,
+  cluster_columns = FALSE,
+
+  show_row_names = TRUE,
+  row_labels = row_labels_custom2,
+  row_names_gp = gpar(fontsize = 20),
+
+  show_column_names = TRUE,
+  column_names_gp = gpar(fontsize = 16),
+  column_names_rot = 45,
+
+  rect_gp = gpar(col = "white", lwd = 0.4),
+  cell_fun = cell_symbol_fun,
+
+  heatmap_legend_param = list(
+    title_gp = gpar(fontsize = 8),
+    labels_gp = gpar(fontsize = 8)
+  )
+)
+
+draw(ht_combined)
+```
+
+```{r}
+png(
+  "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Plots/combined_heatmap_readable_SH.png",
+  width = 8,
+  height = 20,
+  units = "in",
+  res = 900
+)
+draw(ht_combined)
+dev.off()
+ 
+```
+
+
+
+
+
+
+
+
+
