@@ -1,0 +1,877 @@
+---
+title: "Archetypoidal Clustering and Cluster Optimization"
+author: "Sowjanya Batchu"
+date: "2026-07-21"
+output:
+  word_document:
+    toc: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  eval = FALSE,
+  results = "hide",
+  message = FALSE,
+  warning = FALSE)
+
+```
+
+# Archetypoidal clustering:
+
+```{r}
+# Sourcing the code functions for Archetypoidal clustering as proposed by cabero & filpino
+
+path_application = "C:/Users/LakshmiBatchu/OneDrive - Helmholtz Zentrum München/Master_thesis_Laxmi/data/softwaredef/Archetypalfunctions/"
+source(paste0(path_application,"LstepArchetypesMod.R"))
+source(paste0(path_application,"LstepArchetypoids.R"))
+source(paste0(path_application,"LFunctions_to_calculate_real_archetypes_with_swap2.R"))
+
+```
+
+
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(scales)
+library(gt)
+library(ggplot2)
+library(tidytext)
+library(flextable)
+library(officer)
+```
+
+
+
+
+
+```{r}
+# Archetypoidal clustering on final cluster sample (drugfeatures2).X is the data frame having the medication variables included in archetypoidal clustering
+set.seed(2018)
+X=drugfeatures2[,2:15]
+nada=10
+norep=2
+adi1=stepLArchetypoids3(X, 1:nada, norep=norep)
+
+```
+
+```{r}
+# Creating folder where the per-k archetypoid results (saved as individual .RData
+# files, presumably one per k value from a separate/earlier run) live.
+results_path <- "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/ResultsData/ClusteringResults_FixedSeed"
+```
+
+
+```{r}
+# Collect every .RData file in results_path (one per k) and sort them by
+# their k value (extracted from the filename, e.g. "..._k_4.RData" -> 4)
+# so downstream RSS values line up in the correct k order.
+files <- list.files(results_path, pattern = "\\.RData$", full.names = TRUE)
+k_values <- as.integer(sub(".*_k_(\\d+)\\.RData", "\\1", basename(files)))
+
+# order files by numeric k
+files <- files[order(k_values)]
+k_values <- sort(k_values)
+```
+
+
+```{r}
+# # For each saved result file, load it, retrieve the object by its (unknown
+# in advance) variable name, and pull out the RSS (residual sum of squares)
+# for that k.
+rss <- sapply(files, function(f){
+  nm <- load(f)        # nm = name of object loaded (character)
+  obj <- get(nm)       # get the actual object
+  obj[[1]] [[2]]             # RSS value (change if your object uses different name)
+})
+
+
+rss <- unname(rss)
+rss
+                                                                                                  
+```
+
+
+
+```{r}
+#Building the data frame consisting of K values from 1 to 10 with corresponding R values.
+library(ggplot2)
+
+screeplot <- data.frame(
+  k   = 1:10,
+  RSS = rss
+)
+```
+
+# Archetypoidal Clustering:
+**Fig 3a: Determination of Optimal K (Screeplot)**
+
+```{r}
+
+
+# RSS value at k = 4
+rss_k4 <- screeplot$RSS[screeplot$k == 4]
+
+p <- ggplot(screeplot, aes(x = k, y = RSS)) +
+  geom_line(color = "#2C3E50", linewidth = 0.9) +
+  geom_point(size = 3, color = "#2C3E50", fill = "white", shape = 21, stroke = 1.1) +
+  geom_hline(yintercept = rss_k4, linetype = "dotted", color = "#E74C3C", linewidth = 0.8) +
+  scale_x_continuous(breaks = screeplot$k) +
+  labs(
+    x = "Number of Archetypoids (k)",
+    y = "Residual Sum of Squares (RSS)",
+  ) +
+  theme_classic(base_size = 18) +
+  theme(
+  
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black"),
+    axis.line = element_line(color = "black"),
+    panel.grid = element_blank()
+  )
+
+p
+```
+
+```{r}
+
+save(screeplot,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/screeplot.Rdata")
+```
+
+# Cluster optimization: Boot strapping
+
+## Generate bootstrap samples: Here we generated 10 boot straps for cluster optimization with replacement.
+
+```{r}
+set.seed(123)
+
+
+
+n_boot <- 10
+boot_idx_list <- vector("list", n_boot)
+drugfeatures2_boot_list <- vector("list", n_boot)
+
+for (i in seq_len(n_boot)) {
+  boot_idx_list[[i]] <- sample(seq_len(nrow(drugfeatures2_1)), size = 1000, replace = TRUE)
+  drugfeatures2_boot_list[[i]] <- drugfeatures2_1[boot_idx_list[[i]], ]
+}
+
+names(boot_idx_list) <- paste0("boot", 1:n_boot)
+names(drugfeatures2_boot_list) <- paste0("boot", 1:n_boot)
+
+
+```
+# Run stepLArchetypoids3 on each bootstrap sample and save results
+
+```{r}
+nada  <- 7
+norep <- 2
+
+adi1_boot_list <- vector("list", n_boot)
+
+for (i in seq_len(n_boot)) {
+  X <- drugfeatures2_boot_list[[i]][, 2:15]
+
+  set.seed(2018)
+  adi1_boot_list[[i]] <- stepLArchetypoids3(X, 1:nada, norep = norep)
+
+  # save archetypoid result
+  assign(paste0("adi1_boot", i), adi1_boot_list[[i]])
+  save(list = paste0("adi1_boot", i), file = paste0("adi1_boot", i, ".Rdata"))
+
+  # save bootstrap sample
+  drugfeatures2_boot_i <- drugfeatures2_boot_list[[i]]
+  assign(paste0("drugfeatures2_boot", i), drugfeatures2_boot_i)
+  save(list = paste0("C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drugfeatures2_boot", i), file = paste0("drugfeatures2_boot", i, ".Rdata"))
+}
+
+names(adi1_boot_list) <- paste0("boot", 1:n_boot)
+```
+
+# RSS for all bootstraps
+```{r}
+rss_boot_list <- lapply(adi1_boot_list, function(adi1_boot) {
+  round(sapply(adi1_boot, function(x) x[[2]]), 2)
+})
+```
+
+#  Creating the data matrix for K values and the bootstraps
+
+
+```{r}
+rss_boot <- do.call(cbind, list(rss_boot1,rss_boot2, rss_boot3, rss_boot4, rss_boot5,
+                                rss_boot6, rss_boot7, rss_boot8, rss_boot9,rss_boot10))
+colnames(rss_boot) <- paste0("boot", 1:10)
+rownames(rss_boot) <- paste0("k", 1:nrow(rss_boot))
+```
+
+
+# Box plots for K values
+
+
+
+```{r}
+## Run stepLArchetypoids3 on each bootstrap sample and save results
+rss_boot_boxplot <- as.data.frame(t(rss_boot))
+library(tidyr)
+
+boot_long <- pivot_longer(
+  rss_boot_boxplot,
+  cols      = everything(),
+  names_to  = "K",
+  values_to = "Metric"
+)
+
+# Order K as a factor by its numeric value (k1, k2, ..., k10) instead of
+# alphabetically (k1, k10, k2, ...), which is what pivot_longer gives by default
+boot_long <- boot_long %>%
+  mutate(
+    K_num = as.integer(sub("k", "", K)),
+    K     = factor(K, levels = paste0("k", sort(unique(K_num))))
+  )
+```
+
+
+```{r}
+save(boot_long,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/boot_long.Rdata")
+```
+**Fig 3b: cluster optimization (Boxplot)**
+```{r}
+
+p_box <- ggplot(boot_long, aes(x = K, y = Metric)) +
+  geom_boxplot(
+    fill = "#AAB7C4",
+    color = "#2C3E50",
+    width = 0.55,
+    outlier.shape = NA,
+    linewidth = 0.6
+  )  +
+  scale_x_discrete(labels = function(x) sub("k", "", x)) +
+  labs(
+    x = "Number of Archetypoids (k)",
+    y = "Residual sum of Squares (RSS)"
+  ) +
+  theme_classic(base_size = 18) +
+  theme(
+    plot.title  = element_text(hjust = 0.5, face = "bold", size = 14),
+    axis.title  = element_text(face = "bold"),
+    axis.text   = element_text(color = "black"),
+    axis.line   = element_line(color = "black"),
+    panel.grid  = element_blank()
+  )
+
+p_box
+```
+
+# Extracting for alpha:
+
+```{r}
+X <- drugfeatures2[,c(2:15)]
+best_model=X[k4[[1]][[1]],]
+data=X
+huge=200
+k=4 #
+
+  n <- ncol(t(data))
+  x_gvv <- rbind(t(data), rep(huge, n))
+  zs <- rbind(t(best_model), rep(huge, k))  
+  zs <- as.matrix(zs)
+  alphascce <- matrix(0, nrow = k, ncol = n)
+  
+  for (j in 1 : n){
+   alphascce[, j] = coef(nnls(zs, x_gvv[,j]))
+  }
+alphas <- round(t(alphascce),2)
+colnames(alphas) <- c("ARBDominantCardiometabolic","ACEDominantCardiovascular","Painkiller","Thyroid")
+```
+
+```{r}
+save(alphas,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/alphas.Rdata")
+```
+
+
+```{r}
+# Attach the 4 alpha columns back onto the original feature table.
+drugfeatures3 <- cbind(drugfeatures2,alphas)
+```
+
+
+```{r}
+alpha_cols <- colnames(alphas)
+alpha_matrix <- as.matrix(alphas)
+drugfeatures3$max_alpha <- apply(alpha_matrix,1,max,na.rm = TRUE)
+```
+
+#Assigning the cutoff of 0.5
+```{r}
+drugfeatures3$cluster <- ifelse(
+  drugfeatures3$max_alpha >= 0.5,
+  alpha_cols[max.col(alpha_matrix, ties.method = "first")],
+  "MixedEtiology"
+)
+```
+
+```{r}
+table(drugfeatures3$cluster)
+```
+
+```{r}
+save(drugfeatures3,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drugfeatures3.Rdata")
+
+```
+
+
+
+# Cluster visualization using UMAP:
+```{r alpha 0.5}
+ drug_cols <- drugfeatures3 %>%
+  select(c(2:15))
+X <- as.matrix(drugfeatures3[, c(2:15)])
+library(umap)
+# UMAP configuration
+umap_config <- umap.defaults
+umap_config$metric <- "manhattan"     # correct + works for 0/1 = Hamming equivalent
+umap_config$n_neighbors <- 10
+umap_config$min_dist <- 0.1
+umap_config$spread <- 1.5  
+
+# Run UMAP
+set.seed(123)
+umap_res <- umap(drug_cols, config = umap_config)
+
+# Build dataframe for plotting
+umap_df <- data.frame(
+  UMAP1 = umap_res$layout[, 1],
+  UMAP2 = umap_res$layout[, 2],
+  cluster = drugfeatures3$cluster
+)
+
+```
+
+```{r}
+save(umap_df,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/umap.Rdata")
+```
+
+**Fig 3c: Visualization of archetypes(UMAP)**
+```{r}
+umap_df <- umap_df[umap_df$cluster != "MixedEtiology", ]
+
+cluster_colors <- c(
+  "ARBDominantCardiometabolic" = "#4E79A7",
+  "ACEDominantCardiovascular"  = "#F28E2B",
+  "Painkiller"                 = "#59A14F",
+  "Thyroid"                    = "#E15759"
+)
+
+umap_plot <- ggplot(umap_df, aes(UMAP1, UMAP2, color = cluster)) +
+  geom_point(size = 2.2, alpha = 0.8, stroke = 0) +
+  scale_color_manual(values = cluster_colors) +
+  labs(
+    x = "UMAP 1",
+    y = "UMAP 2"
+  ) +
+  theme_classic(base_size = 18) +
+  theme(
+    axis.title  = element_text(face = "bold"),
+    axis.text     = element_text(color = "black",size = 13),
+    axis.ticks    = element_line(color = "black"),
+    axis.line     = element_line(color = "black"),
+    panel.grid    = element_blank(),
+    legend.position = "none"
+  ) +
+  coord_equal()
+
+umap_plot
+```
+
+
+
+```{r}
+ggsave(
+  "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Plots/umap_plot.png",
+  plot = umap_plot, width = 8, height = 6, dpi = 1200
+)
+ggsave(
+  "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Plots/umap_plot.pdf",
+  plot = umap_plot, width = 8, height = 6
+)
+```
+
+
+
+
+
+
+
+
+
+
+# Piechart:
+```{r}
+
+drugfeatures3$ClusterNum <- factor(
+  drugfeatures3$cluster,
+  levels = c("ACEDominantCardiovascular",
+             "ARBDominantCardiometabolic",
+             "Painkiller",
+             "Thyroid",
+             "MixedEtiology"),
+  labels = c("ACE", "ARB", "Painkiller", "Thyroid", "Mixed Etiology")
+)
+
+pat_dis <- as.data.frame(table(drugfeatures3$ClusterNum))
+colnames(pat_dis) <- c("cluster", "count")
+
+pat_dis <- pat_dis %>%
+  mutate(
+    percentage = count / sum(count) * 100,
+    label      = paste0(round(percentage, 1), "%")
+  ) %>%
+  arrange(desc(cluster))
+
+
+```
+
+```{r}
+save(pat_dis,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/pat_dis.Rdata")
+```
+
+```{r}
+cluster_colors <- c(
+  "ACE" = "#F28E2B",
+  "ARB" = "#4E79A7",
+  "Painkiller" = "#59A14F",
+  "Thyroid" = "#E15759",
+  "Mixed Etiology" = "#A0CBE8"
+)
+
+
+piechart <- ggplot(pat_dis, aes(x = "", y = count, fill = cluster)) +
+  geom_bar(
+    stat = "identity",
+    width = 1,
+    color = "black",
+    linewidth = 0.6
+  ) +
+  coord_polar(theta = "y") +
+  geom_text(
+    aes(
+      y = cumsum(count) - count / 2,
+      label = label
+    ),
+    x = 1.15,          # Move labels slightly outward
+    color = "black",
+    fontface = "bold",
+    size = 6
+  ) +
+  scale_fill_manual(
+    values = cluster_colors,
+    name = "Cluster"
+  ) +
+  theme_void(base_size = 18) +
+  theme(
+    legend.title = element_text(face = "bold", size = 12),
+    legend.text  = element_text(size = 11),
+    plot.title   = element_text(hjust = 0.5, face = "bold", size = 16)
+  )
+
+piechart
+```
+
+```{r}
+ggsave(
+  "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Plots/piechart.png",
+  plot = piechart, width = 8, height = 6, dpi = 1200
+)
+ggsave(
+  "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Plots/piechart.pdf",
+  plot = piechart, width = 8, height = 6, dpi = 1200
+)
+```
+
+
+# Supplementary table1: O/e,prevalence and exclusivity of drugs in the cluster
+
+
+```{r}
+
+library(dplyr)
+library(tidyr)
+library(scales)
+library(gt)
+
+# If you want A1/A2 labels, do it on df (not on drug)
+prevalence <- drugfeatures3[,c(2:15,21)]
+prevalence$cluster <- factor(
+  prevalence$cluster,
+  levels = c("ACEDominantCardiovascular","ARBDominantCardiometabolic","Painkiller","Thyroid","MixedEtiology"),
+  labels = c("ACEDominantCardiovascular","ARBDominantCardiometabolic","Painkiller","Thyroid","MixedEtiology")
+)
+
+cluster_var <- "cluster"
+drug_cols <- colnames(prevalence[, 2:15])
+
+safe_div <- function(a, b) ifelse(b == 0, NA_real_, a / b)
+
+long <- prevalence %>%
+  select(all_of(cluster_var), all_of(drug_cols)) %>%
+  pivot_longer(cols = all_of(drug_cols), names_to = "drug", values_to = "value") %>%
+  mutate(
+    value = as.integer(value),
+    value = ifelse(is.na(value), 0L, value)
+  )
+
+overall <- long %>%
+  group_by(drug) %>%
+  summarise(
+    N_total = n(),
+    users_total = sum(value == 1, na.rm = TRUE),
+    prev_total = users_total / N_total,
+    .groups = "drop"
+  )
+
+cluster_stats <- long %>%
+  group_by(cluster = .data[[cluster_var]], drug) %>%
+  summarise(
+    n_cluster = n(),
+    users_cluster = sum(value == 1, na.rm = TRUE),
+    prev_cluster = users_cluster / n_cluster,
+    .groups = "drop"
+  ) %>%
+  left_join(overall, by = "drug") %>%
+  mutate(
+    OE_ratio = safe_div(prev_cluster, prev_total),
+    exclusivity = safe_div(users_cluster, users_total)
+  )
+
+# Human-readable display names for each raw drug-column name, used in the table
+drug_labels <- c(
+  "AntidiabeticDrugs" = "AntiDiabeticDrugs",
+  "TakingBeta.Blockers" =  "BetaBlockers",
+  "TakingACEInhibitors" = "ACEInhibitors",
+  "AngiotensinAntagonists" = "AngiotensinAntagonist",
+  "LipidLowering.DrugsIncHerbalSubstances" = "LipidLoweringDrugs (incl. herbal)",
+  "TakingAnticoagulants" = "Anticoagulants",
+  "ThrombocyteAggregationInhibitors" = "Thrombocyte aggregation inhibitors",
+  "IntakeOfThyroidPreparations" = "Thyroid preparations",
+  "HyperuricemiaMedication" = "Hyperuricemia medication",
+  "MedicationForNeurologicalDisorders" = "Neurological medication",
+  "TakingPainKillers"= "Pain killers",
+  "UseOfGastroprotectiveDrugs" = "Gastroprotective drugs"
+)
+
+display_df <- cluster_stats %>%
+  mutate(
+    Drug = if (!is.null(drug_labels)) dplyr::recode(drug, !!!drug_labels) else drug,
+    n = users_cluster,
+    pct = prev_cluster,
+    OE = OE_ratio,
+    Exclusivity = exclusivity
+  ) %>%
+  select(Cluster = cluster, Drug, n, pct, OE, Exclusivity) %>%
+  arrange(Cluster, desc(OE), Drug)
+```
+
+
+```{r}
+save(display_df,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/display_df.Rdata")
+```
+
+
+
+
+```{r}
+save(prevalence,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/prevalence.Rdata")
+```
+
+
+
+
+**Supplementary table2: Patient distribution in each cluster(prevalence,0/E ratio,Exclusivity) **
+
+```{r}
+
+
+# display_df should still have:
+# Cluster, Drug, n, pct, OE, Exclusivity
+# (where pct is proportion 0-1)
+
+display_df_compact <- display_df %>%
+  mutate(
+    `n (%)` = paste0(n, " (", percent(pct, accuracy = 0.1), ")"),
+    `O/E` = round(OE, 1),
+    `Excl.` = Exclusivity
+  ) %>%
+  select(Cluster, Drug, `n (%)`, `O/E`, `Excl.`)
+
+Supplementary_table2 <- display_df_compact %>%
+  gt(groupname_col = "Cluster", rowname_col = "Drug") %>%
+  fmt_percent(columns = `Excl.`, decimals = 0) %>%
+  fmt_number(columns = `O/E`, decimals = 1) %>%
+  cols_width(
+    stub() ~ px(290),     # more space for drug names
+    `n (%)` ~ px(95),
+    `O/E` ~ px(55),
+    `Excl.` ~ px(55)
+  ) %>%
+  tab_options(
+    table.font.size = 8,
+    data_row.padding = px(1),
+    row_group.padding = px(1),
+    table.width = pct(120)
+  ) %>%
+  tab_style(
+    style = cell_text(whitespace = "nowrap"),
+    locations = cells_stub()
+  ) %>%
+  tab_header(
+    title = "Drug distribution by cluster",
+    subtitle = "Values shown as n (%), O/E ratio, and exclusivity"
+  )
+
+Supplementary_table2
+
+```
+
+
+```{r}
+gtsave(Supplementary_table2, "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Plots/Supplementary_table2.rtf")
+```
+
+
+
+#Creating barplot for prevalence of Medications in each cluster:
+
+```{r}
+drug_prevalence_cluster <- prevalence
+drug_prevalence_cluster$pct <- (drug_prevalence_cluster$pct)*100
+```
+
+
+```{r}
+install.packages("tidytext")
+```
+
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidytext)
+
+cluster_order <- c(
+  "ACE",
+  "ARB",
+  "Painkiller",
+  "Thyroid",
+  "MixedEtiology"
+)
+
+Barplot_drugprevalence <- drug_prevalence_cluster %>%
+  mutate(
+    Cluster = factor(Cluster, levels = cluster_order),
+
+    # Creates labels such as 124 (83.5%)
+    label = paste0(n, " (", round(pct, 1), "%)"),
+
+    # Orders drugs separately inside every cluster
+    Drug_plot = reorder_within(
+      Drug,
+      pct,
+      Cluster
+    )
+  )
+```
+
+
+```{r}
+recode_map <- c(
+  "ACE inhibitors" = "ACEi",
+  "Lipid-lowering drugs" = "Lipid-lowering",
+  "Beta-blockers" = "Beta-blockers",
+  "Thrombocyte aggregation inhibitors" = "TIA",
+  "Diuretics" = "Diuretics",
+  "Gastroprotective drugs" = "Gastroprotective drugs",
+  "Neurological medications" = "Neurological drugs",
+  "Thyroid preparations" = "Thyroid prep.",
+  "Hyperuricemia medication" = "Hyperuricemia med",
+  "Calcium antagonists" = "Ca antagonists",
+  "Painkillers" = "Painkillers",
+  "Antidiabetic drugs" = "Antidiabetics",
+  "Anticoagulants" = "Anticoagulants",
+  "Angiotensin antagonist" = "ARB"
+)
+```
+
+
+```{r}
+Barplot_drugprevalence <- Barplot_drugprevalence %>%
+  mutate(Drug_label = recode(Drug, !!!recode_map))
+```
+
+
+```{r}
+save(Barplot_drugprevalence,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/Barplot_drugprevalence.Rdata")
+```
+
+
+
+# Table 4:comparing the clinical features across the clusters:
+
+
+# Merging the final analysis sample to the orginal data set:
+```{r}
+drugcols <- c( "AntidiabeticDrugs","TakingBeta-Blockers","TakingACEInhibitors",                 "AngiotensinAntagonists","TakingCalciumAntagonists","TakingDiuretics","LipidLowering DrugsIncHerbalSubstances","TakingAnticoagulants",                "ThrombocyteAggregationInhibitors","IntakeOfThyroidPreparations",         "HyperuricemiaMedication","MedicationsForNeurologicalDisorders","TakingPainkillers","UseOfGastroProtectiveDrugs")
+DataM <- DataN
+DataM <- DataM[complete.cases(DataM[, drugcols]),]
+DataM <- DataM %>%
+  select(-all_of(drugcols))
+alphas <- drugfeatures3[,c(1,16:21)]         
+final_data <- DataM %>%
+  left_join(alphas, by = "zz_nr")
+final_data$cluster[is.na(final_data$cluster)] <- "HealthyCluster"
+```
+
+
+
+```{r}
+save(final_data,file = "C:/Users/LakshmiBatchu/Desktop/Supplementary files/IntermediateRdata/final_data.Rdata")
+```
+
+
+```{r}
+final_data_clustered <- final_data[!final_data$cluster == "HealthyCluster",]
+'save(final_data,file = "C:/Users/LakshmiBatchu/Desktop/Supplementary files/IntermediateRdata/final_data_clustered.Rdata")
+```
+
+
+
+
+
+
+```{r}
+
+
+# 1. Select variables in the order you want them to appear in the table
+clinical_vars <- c(
+  "AgeAtExaminationDate",
+  "Sex",
+  "AlcoholConsumption",
+  "SmokingBehaviour",
+  "BodyMassIndex(kg/m2)",
+  "HypertensionStatus",
+  "Diabetes_status",
+  "Obesity",
+  "AnyNeurologicalDisorders",
+  "ThyroidDisease",
+    "NumberOfComorbidDisease_cat",
+  "Taking5OrMoreDrugsPrescribedByDrugs"
+)
+
+# Keep cluster only for grouping, not for display
+clinical_features <- final_data_clustered[, c(clinical_vars, "cluster")]
+
+# 2. Recode factors
+
+clinical_features <- clinical_features %>%
+  mutate(
+    cluster_short = factor(
+      cluster,
+      levels = c(
+        "ACEDominantCardiovascular",
+        "ARBDominantCardiometabolic",
+        "Painkiller",
+        "Thyroid",
+        "MixedEtiology"
+      ),
+      labels = c(
+        "ACE",
+        "ARB",
+        "Painkiller",
+        "Thyroid",
+        "MixedEtiology"
+      )
+    )
+  )
+# 3. Create summary table
+Table4 <- clinical_features %>%
+  select(-cluster) %>%   
+  tbl_summary(
+    by = cluster_short,
+    statistic = list(
+      all_categorical() ~ "{n} ({p}%)",
+      all_continuous() ~ "{mean} {sd}"
+    ),
+    missing = "no",
+    label = list(
+      AgeAtExaminationDate ~ "Age, years",
+      Sex ~ "Sex",
+      AlcoholConsumption ~ "Alcohol consumption",
+      SmokingBehaviour ~ "Smoking behaviour",
+      `BodyMassIndex(kg/m2)` ~ "Body Mass Index,kg/m2",
+     HypertensionStatus  ~ "Hypertension status",
+      Diabetes_status ~ "Diabetes status",
+      Obesity ~ "Obesity",
+      AnyNeurologicalDisorders ~ "Neurological Disorders",
+      ThyroidDisease ~ "Thyroid disease",
+      NumberOfComorbidDisease_cat~ "Number of Comorbid disease",
+      Taking5OrMoreDrugsPrescribedByDrugs ~ "Polypharmacy"
+      
+    )
+  ) %>%
+  add_p() %>%
+  bold_labels() %>%
+  modify_caption("Table 2c. Clinical characteristics by clusters")
+
+# 4. Convert to flextable
+Table4 <- Table4 %>%
+  as_flex_table() %>%
+  fontsize(size = 8, part = "all") %>%
+  font(fontname = "Times New Roman", part = "all") %>%
+  line_spacing(space = 1, part = "all") %>%
+  padding(padding = 2, part = "all") %>%
+  align(align = "left", part = "all") %>%
+  theme_vanilla() %>%
+  autofit()
+
+# 5. Adjust column widths
+n_cols_ft <- length(Table4$body$col_keys)
+
+Table4 <- Table4 %>%
+  width(j = 1, width = 3.2) %>%
+  width(j = 2:n_cols_ft, width = 1.0)
+
+# 6. Save flextable directly as docx
+save_as_docx(Table4, path = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Tables/Table4.docx")
+
+# 7. Save landscape Word document
+doc <- read_docx() %>%
+  body_set_default_section(
+    prop_section(
+      page_size = page_size(orient = "landscape"),
+      page_margins = page_mar(top = 0.5, bottom = 0.5, left = 0.5, right = 0.5)
+    )
+  ) %>%
+  body_add_flextable(Table4)
+
+
+```
+
+
+
+```{r}
+print(doc, target = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/Tables/Table4.docx")
+```
+
+```{r}
+save(clinical_features,file = "C:/Users/LakshmiBatchu/Desktop/Supplementary files/IntermediateRdata/clinical_features.Rdata")
+```
+
+```{r}
+save(clinical_features,file = "C:/Users/LakshmiBatchu/Desktop/Supplementary files/IntermediateRdata/final_data_clustered.Rdata")
+```
+
+
+
+
+
