@@ -99,6 +99,11 @@ Main steps include:
 - Generate result tables.
 - Create ComplexHeatmap visualizations.
 
+### Functions.R
+
+This script contains the source code (Archetypoidal functions) provided by the author and the custom functions that are created and used in this analysis.
+
+
   ## Repository Structure
 
 The repository is organised according to the analytical workflow.
