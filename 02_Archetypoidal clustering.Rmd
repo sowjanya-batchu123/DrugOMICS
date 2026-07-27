@@ -22,7 +22,7 @@ knitr::opts_chunk$set(
 ```{r}
 # Sourcing the code functions for Archetypoidal clustering as proposed by cabero & filpino
 
-path_application = "C:/Users/LakshmiBatchu/OneDrive - Helmholtz Zentrum München/Master_thesis_Laxmi/data/softwaredef/Archetypalfunctions/"
+path_application = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/functions/Archetypalfunctions/"
 source(paste0(path_application,"LstepArchetypesMod.R"))
 source(paste0(path_application,"LstepArchetypoids.R"))
 source(paste0(path_application,"LFunctions_to_calculate_real_archetypes_with_swap2.R"))
@@ -721,7 +721,7 @@ save(Barplot_drugprevalence,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desk
 
 # Merging the final analysis sample to the orginal data set:
 ```{r}
-drugcols <- c( "AntidiabeticDrugs","TakingBeta-Blockers","TakingACEInhibitors",                 "AngiotensinAntagonists","TakingCalciumAntagonists","TakingDiuretics","LipidLowering DrugsIncHerbalSubstances","TakingAnticoagulants",                "ThrombocyteAggregationInhibitors","IntakeOfThyroidPreparations",         "HyperuricemiaMedication","MedicationsForNeurologicalDisorders","TakingPainkillers","UseOfGastroProtectiveDrugs")
+drugcols <- c( "AntidiabeticDrugs","TakingBeta-Blockers","TakingACEInhibitors","AngiotensinAntagonists","TakingCalciumAntagonists","TakingDiuretics","LipidLowering DrugsIncHerbalSubstances","TakingAnticoagulants",                "ThrombocyteAggregationInhibitors","IntakeOfThyroidPreparations", "HyperuricemiaMedication","MedicationsForNeurologicalDisorders","TakingPainkillers","UseOfGastroProtectiveDrugs")
 DataM <- DataN
 DataM <- DataM[complete.cases(DataM[, drugcols]),]
 DataM <- DataM %>%
@@ -735,13 +735,13 @@ final_data$cluster[is.na(final_data$cluster)] <- "HealthyCluster"
 
 
 ```{r}
-save(final_data,file = "C:/Users/LakshmiBatchu/Desktop/Supplementary files/IntermediateRdata/final_data.Rdata")
+save(final_data,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/final_data.Rdata")
 ```
 
 
 ```{r}
 final_data_clustered <- final_data[!final_data$cluster == "HealthyCluster",]
-'save(final_data,file = "C:/Users/LakshmiBatchu/Desktop/Supplementary files/IntermediateRdata/final_data_clustered.Rdata")
+'save(final_data_clustered,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/final_data_clustered.Rdata")
 ```
 
 
