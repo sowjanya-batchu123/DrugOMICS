@@ -1,0 +1,651 @@
+---
+
+title: "Data Preprocessing and Descriptive Analysis"
+author: "Lakshmi Sowjanya Batchu"
+output:
+  word_document:
+    toc: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  eval = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  error = FALSE,
+  tidy = TRUE,
+  tidy.opts = list(width.cutoff = 70)
+)
+```
+
+
+
+
+
+
+
+
+
+
+# Data Preprocessing:
+
+This notebook documents the data preprocessing pipeline for the KORA FF4
+drug–metabolomics thesis.  KORA FF4 data are cleaned, recoded, and renamed to
+produce the analytic sample used in downstream clustering and association
+analyses.
+
+The pipeline proceeds through the following steps:
+
+1. Loading the required R packages.
+2. Loading the raw clinical/medication data set.
+3. Renaming column names using the variable-coding-dictionary(custom created for human understandable labels.
+4. Dropping rows and columns with excessive missingness.
+5. Deriving disease indicator variables and age categories.
+6. Calculating drug prevalence and dropping low-prevalence drug columns.
+7. Plotting the medication correlation matrix and removing highly correlated
+   variables.
+8. Dropping rows with missing values in the drug columns.
+9. Removing participants with zero medication use, and producing the
+   descriptive Table 1 for the final analytic sample.
+
+# Setup
+
+## Loading required packages
+
+```{r}
+# readxl   - to import the excel files
+# dplyr    - data wrangling (rename, mutate, select, join, filter)
+# ggcorrplot - visualising correlation matrices
+library(readxl)
+library(dplyr)
+library(ggcorrplot)
+library(umap)
+
+
+```
+
+## Working directory
+
+```{r}
+# Update to your own project directory before re-running this script.
+setwd("C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript")
+```
+
+
+
+## Loading the raw data
+
+```{r}
+# Raw KORA FF4 clinical and medication data set provided by the KORA study
+load("K04225o_sharma_tra20251216.Rdata")
+```
+
+# Data preprocessing
+
+## Removing uninformative and duplicate columns
+
+```{r}
+# 1. Removing columns that carry no analytic information (study/technical
+#    identifiers from the genotyping array).
+clinical_data <- K04225o_sharma_tra20251216[,!colnames(K04225o_sharma_tra20251216) %in% c("lg_dnaAxiom_s4f4","lg_dnaAxiom_study_s4f4","lg_dnaAxiom_ind_s4f4")]
+
+# 2. Removing duplicate columns that measure the same construct in different
+#    units (kept in a single, consistent unit downstream).
+clinical_data <- clinical_data[,!colnames(clinical_data) %in% c("U3TDM110Y15" ,"U3TINSFASTN", "U3TINS2N")]
+
+save(clinical_data,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/clinical_data.Rdata")
+```
+
+## Renaming variables using the coding dictionary
+
+The raw data set uses internal KORA variable codes. A separate Excel file has
+been created (`VaribleCodingNameNewData.xlsx`) provides a mapping between these internal
+codes and human-readable English variable names, which is applied below.
+
+```{r}
+# 3. Loading the VariableCodingNameNewData.
+library(readxl)
+VaribleCodingNameNewData <- read_excel("VaribleCodingNameNewData.xlsx")
+View(VaribleCodingNameNewData)
+```
+
+```{r renaming the variables}
+# Renaming the column names using the coding dictionary above.
+library(dplyr)
+renaming_vector <- setNames(VaribleCodingNameNewData$"Variable",VaribleCodingNameNewData$`ContentEnglish`)
+Data1 <- clinical_data%>% rename(any_of(renaming_vector))
+```
+
+```{r}
+save(Data1,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/Data1.Rdata")
+```
+
+## Handling missingness
+
+```{r}
+# Identifying participants with no medication data recorded at all
+# (i.e. missing across every medication variable).
+med_vars <- colnames(Data1[, 22:111])
+
+all_na_rows <- rowSums(is.na(Data1[, med_vars])) == length(med_vars) 
+
+# Check how many rows will be removed
+sum(all_na_rows) # There were two participants with all NA values in medication variables.
+
+# Remove them
+Data1 <- Data1[!all_na_rows, ]
+```
+
+
+
+## Removing irrelevant drug columns
+
+Contraceptive drugs, hormone therapies, and acute/short-term treatments (e.g.
+antibiotics, laxatives) are not relevant to the chronic medication exposure
+of interest in this thesis and are removed here, along with variables with
+high missingness.
+
+```{r}
+# Removing columns with high missingness and contraceptive/acute drug columns
+# that are out of scope for this thesis (chronic medication use only).
+DataN <- Data1[,!colnames(Data1) %in% c("RandomInsulinInSerum(µU/ml)","RandomInsulinInSerum(pmol/l)","HormoneReleasingContraceptive"    ,"SystemicHormoneTherapy\r\n"                              
+  ,"HormoneReplacementTherapyExcSysEstrogens"                
+ ,"OralContraceptives\r\n"                                  
+ ,"TakingSexHormones"                                       
+ ,"TopicalOestrogenPreparations"                            
+ ,"OnlyTopicalProgesterone"                                 
+,"HormoneMonotherapyWithTiboloneOrRaloxifene"              
+,"TakingHerbalHomeopathicGynaecologicalMedicines"          
+,"HormoneReplacementTherapy\r\n"                           
+,"AntineoplasticAndImmunomodulatoryAgents"                 
+,"UseOfSystemicAntibiotics"                                
+,"UseOfSystemicAntibioticsOtherThanJ01"                    
+,"IntakeOfLaxatives\r\n"                                   
+,"IntakeOfDigestivesWithExclusionOfHerbal\r\n"             
+,"RegularUseofAmiodarone,Methotrexate,Corticoids,Tamoxifen")]
+```
+
+```{r}
+# Cleaning up column names: stripping stray carriage-return/newline
+# characters carried over from the original export, and fixing one
+# duplicate/ambiguous column name.
+names(DataN) <- trimws(gsub("[\r\n]", "", names(DataN)))
+colnames(DataN)[62]  <- "OtherAntidepressants"
+```
+
+```{r}
+# Removing rows with more than 16 missing values across all remaining
+# variables (participants with excessive overall missingness).
+DataN$Missing_count <- rowSums(is.na(DataN))
+DataN <- DataN[DataN$Missing_count<16,]
+```
+
+## Recoding medication variables
+
+Binary medication variables in the raw data are coded as 1 = "yes" and
+2 = "no". These are recoded to the conventional 0/1 coding (1 = yes,
+0 = no) to simplify downstream prevalence calculations and regression
+modelling.
+
+```{r}
+# Recoding binary medication variables from (1 = yes, 2 = no) to (1 = yes, 0 = no).
+cols_to_change <- c(
+  "UseOfOralAntidiabetics", "Insulin(therapy)", "AntidiabeticDrugs",
+  "Metformin", "Incretinmimetics", "SGLT2Inhibitors",
+  "TakingBeta-Blockers", "TakingACEInhibitors", "AngiotensinAntagonists",
+  "TakingCalciumAntagonists", "TakingDiuretics", "ReninInhibitors",
+  "TakingOtherAntihypertensives", "TakingAntihypertensives",
+  "LipidLowering DrugsIncHerbalSubstances", "TakingStatins",
+  "TakingFibrates",
+  "OtherLipid-LoweringAgentsexcl. Statins,Fibrates,GarlicAndSoyaPreparations",
+  "TakingLipid-loweringDrugsexclHerbalSubstances",
+  "TakingAnticoagulants", "ThrombocyteAggregationInhibitors",
+  "RegularUseOfASS100OrASS300", "UseOfNitrates", "CardiacGlycosides",
+  "IntakeOfThyroidPreparations", "TakingThyroidHormones",
+  "ThyrostaticDrugs", "IntakeOfIodide",
+  "RegularSystemicCorticosteroidUse", "HyperuricemiaMedication",
+  "TakingAntidepressants", "UseOfTricyclics",
+  "SelectiveSertoninReuptakeInhibitors", "TakingMirtazapine",
+  "TakingLithium", "UseOfAnaleptics", "TakingStJohnWort",
+  "zopiclone/zolpidem", "IntakeOfBenzodiazepinesAsAnxiolytics",
+  "BenzodiazepineSleeping pills", "Antidementives",
+  "AntiepilepticDrugs", "StrongPainkillers(opioids)",
+  "IntakeAsNeeded:NSAID", "TakingRegularly:NSAID",
+  "RegularUseOfParacetamol", "TakingParacetamolWhenNeeded",
+  "RegularUseOfIbuprofenOrDexibuprofen.",
+  "TakingIbuprofenOrDexibuprofenAsNeeded", "U3TMPPI",
+  "HelicobacterPyroliTreatment",
+  "Taking5OrMoreDrugsPrescribedByDrugs",
+  "Medication taken in the last 7 days",
+  "TakingAntiarrhythmicDrugs",
+  "MedicationsForNeurologicalDisorders",
+  "AntiparkinsonianDrugs",
+  "HerbalAntidepressantsAndHerbalAntidementives",
+  "RegularIntakeAcetylsalicylicAcid",
+  "TakingClopidogrel.", "IntakeOfAspirin",
+  "IntakOf NSAIDDrugs", "UseOfLoopDiuretics",
+  "OtherAntidepressants"
+)
+
+
+DataN <- DataN %>%
+  mutate(across(all_of(cols_to_change),
+                ~ ifelse(. == 2, 0, 1)))
+
+# Creating two separate columns for "regular" vs. "as-needed" use of proton
+# pump inhibitors and histamine H2 antagonists, since the original variable
+# combined both usage patterns in a single multi-level code.
+
+DataN$TakingProtonPumpInhibitorsRegular <- ifelse(DataN$TakingProtonPumpInhibitors== 1,1,0)
+DataN$TakingProtonPumpInhibitorsRequired <- ifelse(DataN$TakingProtonPumpInhibitors ==2,1,0)
+DataN$TakingHistamineH2AntagonistsRegular <- ifelse(DataN$TakingHistamineH2Antagonists.== 1,1,0)
+DataN$TakingHistamineH2AntagonistsRequired <- ifelse(DataN$TakingHistamineH2Antagonists.== 2,1,0)
+
+```
+
+
+
+```{r}
+# Removing the original combined proton pump inhibitor / H2 antagonist
+# columns (coded 1 = regular, 2 = occasional, 8 = not used), now that they
+# have been split into separate regular/as-needed indicator columns above.
+DataN <- DataN[,!(DataN) %in% c("TakingProtonPumpInhibitors","TakingHistamineH2Antagonists.")]
+```
+
+
+
+```{r}
+# The data contained multiple rows/variables coding aspirin use. The row
+# indicating anticoagulant (cardio-protective) aspirin use was kept, and the
+# other duplicate aspirin-coding rows were removed here.
+DataN <- DataN[,!colnames(DataN) %in% c("IntakeOfAspirin","RegularIntakeAcetylsalicylicAcid")]
+```
+
+## Deriving composite and clinical variables
+
+```{r}
+# Creating a composite "painkiller" variable: any use of strong (opioid)
+# painkillers, NSAIDs, or paracetamol (regular or as-needed).
+DataN$TakingPainkillers <- ifelse(DataN$`StrongPainkillers(opioids)`==1|DataN$`IntakOf NSAIDDrugs`==1|DataN$RegularUseOfParacetamol==1|DataN$TakingParacetamolWhenNeeded==1,1,0)
+```
+
+```{r}
+# Creating a merged "gastroprotective drugs" variable combining proton pump
+# inhibitors and H2 antagonists (regular or as-needed).
+DataN$UseOfGastroProtectiveDrugs <- ifelse(DataN$U3TMPPI==1|DataN$TakingHistamineH2AntagonistsRegular ==1|DataN$TakingHistamineH2AntagonistsRequired == 1,1,0)
+```
+
+```{r}
+# Creating an obesity indicator from the categorical body mass index
+# variable (categories 4-6 correspond to obesity classes I-III).
+DataN$Obesity <- ifelse(DataN$`Body Mass Index(categories)` %in% c(4,5,6),1,0)
+```
+
+```{r}
+# Creating a diabetes status variable from the validated oral glucose
+# tolerance test (OGTT) classification (according to ADA criteria).
+
+DataN$Diabetes_status <- ifelse(DataN$"Validated diabetes mellitus taking into account the OGT test with indication of type(according to ADA)(Validation results up to the year 2015 were taken into account)"
+ == 0,
+  "Normal",
+  ifelse(
+    DataN$"Validated diabetes mellitus taking into account the OGT test with indication of type(according to ADA)(Validation results up to the year 2015 were taken into account)" %in% c(1,2,3),
+    "Prediabetic",
+    ifelse(
+      DataN$"Validated diabetes mellitus taking into account the OGT test with indication of type(according to ADA)(Validation results up to the year 2015 were taken into account)" == 4,
+      "NewlyDiagnosed",
+      ifelse(
+        DataN$"Validated diabetes mellitus taking into account the OGT test with indication of type(according to ADA)(Validation results up to the year 2015 were taken into account)" == 5,"Type2Diabetes",ifelse(DataN$"Validated diabetes mellitus taking into account the OGT test with indication of type(according to ADA)(Validation results up to the year 2015 were taken into account)" == 6,
+        "Type1Diabetes",
+        "Unknown"
+      )
+    )
+  )
+)
+)
+```
+
+```{r}
+# Creating a hypertension status variable from the WHO-ISH blood pressure
+# classification (categories 1-2 = normal, 3 = prehypertension, else
+# hypertension).
+DataN$HypertensionStatus <- ifelse(
+  DataN$`Hypertension_classification(WHO-ISH)` %in% c(1,2),
+  "Normal",
+  ifelse(
+    DataN$`Hypertension_classification(WHO-ISH)` == 3, "Prehypertension","Hypertension"))
+```
+
+
+```{r}
+# Creating an age-category variable in 10-year bands (with a slightly
+# wider first band to include the cohort's minimum age).
+DataN$Age_cat <- cut(
+  DataN$AgeAtExaminationDate,
+  breaks = c(37, 49, 59, 69, 79, Inf),
+  labels = c("38–49","50–59","60–69", "70–79", "≥80"),
+  right = TRUE
+)
+```
+
+```{r}
+# Labelling the alcohol consumption categories (grams of alcohol per day).
+DataN$AlcoholConsumption <- factor(DataN$AlcoholConsumption,levels = c(1,2,3,4,5,6),labels = c("NoAlcoholconsumption"," ≥0-<20g/Tag","≥20-<40g/Tag","≥40-<60g/Tag","≥60-<80g/Tag","≥80g/Tag"))
+```
+
+```{r}
+# Converting from numeric to factor variables
+DataN$`DiabetesMellitusFatherOrMother(matching S4, F4 and FF4)` <- factor(DataN$`DiabetesMellitusFatherOrMother(matching S4, F4 and FF4)`,levels = c(1,2,3),labels = c("Yes","No","DontKnow"))
+DataN$Sex <- factor(DataN$Sex,levels = c(1,2),labels = c("Male","Female"))
+
+DataN$SmokingBehaviour <- factor(DataN$SmokingBehaviour,levels = c(1,2,3,4,5),labels = c("Smoker","OccasionalSmoker","FormerSmoker","FormerOccasionalSmoker","NeverSmoker"))
+
+DataN$ThyroidDisease <- ifelse(DataN$IntakeOfThyroidPreparations==1,1,0)
+
+DataN$Hypertension <-ifelse(DataN$TakingAntihypertensives == 1|DataN$TakingOtherAntihypertensives==1|DataN$HypertensionStatus=="Hypertension",1,0)
+
+
+```
+
+```{r}
+# Creating a combined diabetes variable: participants are classified as
+# diabetic if they take antidiabetic drugs OR have a validated diabetes
+# diagnosis (newly diagnosed, type 1, or type 2).
+DataN$Diabetes <- ifelse(DataN$AntidiabeticDrugs==1|DataN$Diabetes_status=="NewlyDiagnosed"|DataN$Diabetes_status == "Type2Diabetes"|DataN$Diabetes_status == "Type1Diabetes",1,0)
+```
+
+```{r}
+# Creating a proxy indicator for neurological disorders, based on the use
+# of medications for neurological disorders.
+DataN$AnyNeurologicalDisorders <- ifelse(DataN$MedicationsForNeurologicalDisorders == 1,1,0)
+```
+
+```{r}
+# Calculating the total number of comorbid diseases per participant
+# (hypertension, diabetes, thyroid disease, neurological disorders, obesity).
+
+DataN$NumberOfComorbidDisease <- rowSums(DataN[,c(105:108,101)])
+```
+
+```{r}
+# Categorising the comorbidity count for descriptive reporting.
+DataN$NumberOfComorbidDisease_cat <- cut(
+  DataN$NumberOfComorbidDisease,
+  breaks = c(-Inf, 0, 2, 4,Inf),
+  labels = c("0 diseases", "1–2 diseases", "3–4 diseases",">4 diseases"),
+  right = TRUE
+)
+
+```
+
+# Drug prevalence and correlation filtering
+
+## Preparing the drug variable set
+
+```{r}
+# Renaming the proton pump inhibitor variable for clarity ahead of the
+# prevalence calculation below.
+DataN <- DataN %>%
+  rename(ProtonPumpInhibitors = U3TMPPI)
+```
+
+```{r}
+save(DataN,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/DataN.Rdata")
+```
+
+The chronic and supportive medication variables relevant to this thesis are
+subset from the full cleaned data set below, ahead of the prevalence and
+correlation screening steps.
+
+```{r subsetting  chronic drugs and supportive drugs}
+Drug <- DataN[,c("zz_nr",
+  "UseOfOralAntidiabetics",
+  "Insulin(therapy)",
+  "AntidiabeticDrugs",
+  "Metformin",
+  "Incretinmimetics",
+  "SGLT2Inhibitors",
+  "TakingBeta-Blockers",
+  "TakingACEInhibitors",
+  "AngiotensinAntagonists",
+  "TakingCalciumAntagonists",
+  "TakingDiuretics",
+  "ReninInhibitors",
+  "TakingOtherAntihypertensives",
+  "TakingAntihypertensives",
+  "LipidLowering DrugsIncHerbalSubstances",
+  "TakingStatins",
+  "TakingFibrates",
+  "OtherLipid-LoweringAgentsexcl. Statins,Fibrates,GarlicAndSoyaPreparations",
+  "TakingLipid-loweringDrugsexclHerbalSubstances",
+  "TakingAnticoagulants",
+  "ThrombocyteAggregationInhibitors",
+  "RegularUseOfASS100OrASS300",
+  "IntakeOfThyroidPreparations",
+  "TakingThyroidHormones",
+  "ThyrostaticDrugs",
+  "IntakeOfIodide",
+  "RegularSystemicCorticosteroidUse",
+  "HyperuricemiaMedication",
+  "TakingAntidepressants",
+  "UseOfTricyclics",
+  "SelectiveSertoninReuptakeInhibitors",
+  "TakingMirtazapine",
+  "TakingLithium",
+  "OtherAntidepressants",
+  "UseOfAnaleptics",
+  "TakingStJohnWort",
+  "zopiclone/zolpidem",
+  "IntakeOfBenzodiazepinesAsAnxiolytics",
+  "BenzodiazepineSleeping pills",
+  "Antidementives",
+  "AntiepilepticDrugs",
+  "StrongPainkillers(opioids)",
+  "IntakeAsNeeded:NSAID",
+  "TakingRegularly:NSAID",
+  "RegularUseOfParacetamol",
+  "TakingParacetamolWhenNeeded",
+  "RegularUseOfIbuprofenOrDexibuprofen.",
+  "TakingIbuprofenOrDexibuprofenAsNeeded",
+  "ProtonPumpInhibitors",
+  "HelicobacterPyroliTreatment",
+  "MedicationsForNeurologicalDisorders",
+  "AntiparkinsonianDrugs",
+  "HerbalAntidepressantsAndHerbalAntidementives",
+  "UseOfNSAIDDrugsAndAnti-rheumaticDrugs.",
+  "TakingClopidogrel.",
+  "IntakOf NSAIDDrugs",
+  "UseOfLoopDiuretics",
+  "TakingPainkillers",
+  "UseOfGastroProtectiveDrugs"
+)
+]
+```
+
+
+```{r}
+save(Drug,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/Drug.Rdata")
+```
+
+## Calculating drug prevalence
+
+```{r}
+# Calculating the prevalence (proportion of users) for each drug variable and subsetting the drugs having prevalence greater than 4%
+
+prev_drugs <- sapply(Drug[,-1], function(x) mean(x, na.rm = TRUE) * 100)
+prev_drugs <- round(prev_drugs, 2)
+
+prev_drugs <- data.frame(
+  Drugs = names(prev_drugs),
+  Prevalence = as.numeric(prev_drugs)
+)
+
+prev_drugs <- prev_drugs %>%
+  filter(Prevalence >= 4) %>%
+  arrange(desc(Prevalence) )
+```
+
+
+
+```{r}
+save(prev_drugs,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/prev_drugs.Rdata")
+```
+
+
+
+
+
+
+```{r}
+# Subsetting to drug variables with prevalence >= 4%, to exclude very
+# rare medications that would be unstable in downstream models.
+Drug1 <- Drug[, c(
+  1,
+  which(prev_drugs >= 4) + 1
+)]
+
+```
+
+```{r}
+save(Drug1,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/Drug1.Rdata")
+```
+
+```{r}
+# Correlation matrix used to screen highly correlated variables: 
+cor_mat1 <- cor(Drug1[,-1], use ="pairwise.complete.obs")
+cor_mat1
+```
+
+
+
+```{r}
+# After screening the highly correlated variables the following were candidate drug variables selected for cluster analysis.
+
+Drug_final <- DataN %>%
+  select("zz_nr",
+    AntidiabeticDrugs,
+    `TakingBeta-Blockers`,
+    TakingACEInhibitors,
+    AngiotensinAntagonists,
+    TakingCalciumAntagonists,
+    TakingDiuretics,
+    `LipidLowering DrugsIncHerbalSubstances`,
+    TakingAnticoagulants,
+    ThrombocyteAggregationInhibitors,
+    IntakeOfThyroidPreparations,
+    HyperuricemiaMedication,
+    MedicationsForNeurologicalDisorders,
+    TakingPainkillers,
+    UseOfGastroProtectiveDrugs
+  )
+
+colnames(Drug_final) <- c("zz_nr",
+  "Antidiabetic drugs",
+  "Beta-blockers",
+  "ACE inhibitors",
+  "Angiotensin antagonist",
+  "Calcium antagonists",
+  "Diuretics",
+  "Lipid-lowering drugs",
+  "Anticoagulants",
+  "Thrombocyte aggregation inhibitors",
+  "Thyroid preparations",
+  "Hyperuricemia medication",
+  "Neurological medications",
+  "Painkillers",
+  "Gastroprotective drugs"
+)
+```
+
+
+
+
+```{r}
+save(Drug_final,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/Drug_final.Rdata")
+```
+
+
+
+
+
+
+## Removing participants with zero medication use
+
+Since the thesis focuses on characterising medication-use patterns, participants
+who reported no use of any of the 14 representative drug categories are
+excluded here.
+
+```{r}
+# Calculating the number of medications used per participant and removing
+# zero-medication users (participants not taking any of the 14 representative
+# drug categories), plus dropping any remaining rows with missing data.
+zeroobs <- rowSums(Drug_final[,-1])
+drugfeatures2 <- Drug_final[zeroobs>0,]
+library(tidyverse)
+drugfeatures2 <- drop_na(drugfeatures2)
+```
+
+
+```{r}
+save(drugfeatures2,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/drugfeatures2.Rdata")
+```
+
+
+
+# Table 1: Descriptive statistics of the final analytic sample
+
+The final analytic sample (participants with at least one of the 14
+representative medications, and complete data) is merged back with the full
+clinical data set to extract the demographic and clinical variables required
+for the descriptive Table 1.
+
+```{r}
+tab1_data <- drugfeatures2 %>%
+  inner_join(DataN,by = "zz_nr")
+tab1_data <- tab1_data[, !duplicated(names(tab1_data))]
+```
+
+
+
+## Selecting and formatting Table 1 variables
+
+```{r}
+# Selecting the demographic and clinical variables to be reported in Table 1.
+tab1_data <- tab1_data[,c("AgeAtExaminationDate","Sex","BodyMassIndex(kg/m2)","SystolicBloodPressure(mm/Hg)","DiastolicBP(mmHg)","AlcoholConsumption", "SmokingBehaviour","Obesity","AnyNeurologicalDisorders",     "ThyroidDisease","Hypertension","Diabetes","NumberOfComorbidDisease_cat","Taking5OrMoreDrugsPrescribedByDrugs")]
+```
+
+
+```{r}
+# Labelling the polypharmacy grouping variable (>=5 prescribed drugs), used
+# to stratify Table 1 by polypharmacy status.
+tab1_data$Taking5OrMoreDrugsPrescribedByDrugs <- 
+  factor(tab1_data$Taking5OrMoreDrugsPrescribedByDrugs,
+         levels = c(0,1),
+         labels = c("No Polypharmacy", "Polypharmacy"))
+```
+
+
+```{r}
+# Tidying variable names for display in the final table.
+tab1_data <- tab1_data %>%
+  rename(
+    Age = AgeAtExaminationDate,
+    `BodyMassIndex(kg/m2)` = `BodyMassIndex(kg/m2)`)
+```
+
+
+```{r}
+
+save(tab1_data,file = "C:/Users/Sowjanya Batchu/OneDrive - TUM/Desktop/Manuscript/IntermediateRdata/tab1_data.Rdata")
+```
+
+
+
+
+# Session information
+
+```{r}
+# Recording package versions for reproducibility.
+sessionInfo()
+```
